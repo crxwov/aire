@@ -227,6 +227,16 @@ impl AppCore {
         self.input_devices = aire_audio::list_input_devices();
         self.output_devices = aire_audio::list_output_devices();
 
+        if aire_platform::virtual_mic_status() == aire_platform::VirtualMicStatus::Ready {
+            self.output_devices.insert(
+                0,
+                AudioDeviceInfo {
+                    name: aire_platform::NATIVE_VIRTUAL_MIC_DEVICE_NAME.to_string(),
+                    is_default: true,
+                },
+            );
+        }
+
         if self.config.audio.input_device.is_none()
             && let Some(def) = self
                 .input_devices

@@ -2,6 +2,8 @@
 //!
 //! Real-time callbacks strictly avoid heap allocations, mutexes, blocking I/O, and logging.
 
+pub mod vmic;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Instant;
@@ -131,6 +133,7 @@ pub struct AudioEngine {
     _input_stream: Stream,
     _output_stream: Stream,
     _monitor_stream: Option<Stream>,
+    _vmic_bridge: Option<vmic::VmicBridge>,
     cmd_tx: Producer<DspCommand>,
     fft_rx: Consumer<f32>,
     telemetry: Arc<AudioTelemetryAtomics>,
@@ -206,6 +209,11 @@ impl AudioEngine {
         let (fft_tx, fft_rx) = RingBuffer::<f32>::new(FFT_RING_CAPACITY);
         let (mirror_tx, mirror_rx) = RingBuffer::<f32>::new(RING_CAPACITY);
 
+        let (vmic_bridge, vmic_tx) = match vmic::VmicBridge::try_start() {
+            Some((bridge, tx)) => (Some(bridge), Some(tx)),
+            None => (None, None),
+        };
+
         let telemetry = Arc::new(AudioTelemetryAtomics::default());
         telemetry
             .monitoring
@@ -240,6 +248,7 @@ impl AudioEngine {
             cmd_rx,
             fft_tx,
             mirror_tx,
+            vmic_tx,
             chain,
             Arc::clone(&telemetry),
             in_ratio,
@@ -291,6 +300,7 @@ impl AudioEngine {
             _input_stream: input_stream,
             _output_stream: output_stream,
             _monitor_stream: monitor_stream,
+            _vmic_bridge: vmic_bridge,
             cmd_tx,
             fft_rx,
             telemetry,
@@ -502,6 +512,7 @@ struct OutputState {
     cmd_rx: Consumer<DspCommand>,
     fft_tx: Producer<f32>,
     mirror_tx: Producer<f32>,
+    vmic_tx: Option<Producer<f32>>,
     chain: DspChain,
     telemetry: Arc<AudioTelemetryAtomics>,
     mono_buf: Box<[f32; MAX_RT_BLOCK]>,
@@ -565,6 +576,9 @@ impl OutputState {
             out_sq += s * s;
             let _ = self.fft_tx.push(s);
             let _ = self.mirror_tx.push(s);
+            if let Some(vmic_tx) = &mut self.vmic_tx {
+                let _ = vmic_tx.push(s);
+            }
         }
 
         let inv_n = if n > 0 { 1.0 / n as f32 } else { 0.0 };
@@ -606,6 +620,7 @@ fn build_output_stream(
     cmd_rx: Consumer<DspCommand>,
     fft_tx: Producer<f32>,
     mirror_tx: Producer<f32>,
+    vmic_tx: Option<Producer<f32>>,
     chain: DspChain,
     telemetry: Arc<AudioTelemetryAtomics>,
     in_ratio: f32,
@@ -625,6 +640,7 @@ fn build_output_stream(
         cmd_rx,
         fft_tx,
         mirror_tx,
+        vmic_tx,
         chain,
         telemetry,
         mono_buf: Box::new([0.0; MAX_RT_BLOCK]),

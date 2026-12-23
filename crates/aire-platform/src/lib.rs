@@ -37,6 +37,9 @@ pub fn is_virtual_cable_device(name: &str) -> bool {
         || lower.contains("soundflower")
 }
 
+/// Display name used when the native `AireVirtualMic` kernel driver is installed.
+pub const NATIVE_VIRTUAL_MIC_DEVICE_NAME: &str = "aire microphone (native driver)";
+
 /// Status of the native `aire microphone` virtual audio driver.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VirtualMicStatus {
@@ -46,6 +49,17 @@ pub enum VirtualMicStatus {
     Ready,
 }
 
+/// Probe whether the native `\\.\AireVirtualMic` control device is currently active.
 pub fn virtual_mic_status() -> VirtualMicStatus {
+    #[cfg(target_os = "windows")]
+    {
+        if std::fs::OpenOptions::new()
+            .write(true)
+            .open(r"\\.\AireVirtualMic")
+            .is_ok()
+        {
+            return VirtualMicStatus::Ready;
+        }
+    }
     VirtualMicStatus::NotInstalled
 }
