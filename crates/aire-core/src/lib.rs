@@ -573,7 +573,7 @@ impl AppCore {
 
     pub fn sync_chain(&mut self) {
         if let Some(engine) = &mut self.engine {
-            engine.send_chain_update(self.config.chain.clone());
+            engine.send_chain_update(&self.config.chain);
         }
         self.mark_dirty();
     }
@@ -623,9 +623,16 @@ impl AppCore {
             self.telemetry.comp_gr_db = m.comp_gr_db;
             self.telemetry.cpu_percent = self.telemetry.cpu_percent * 0.85 + m.cpu_percent * 0.15;
             self.telemetry.sample_rate = engine.sample_rate;
-            self.telemetry.buffer_size = engine.buffer_size;
-            self.telemetry.latency_ms =
-                Self::calc_latency_ms(engine.buffer_size, engine.sample_rate);
+            if m.actual_block_frames > 0 {
+                self.telemetry.buffer_size = m.actual_block_frames;
+                let total_samples = m.actual_block_frames + m.ring_fill_samples;
+                self.telemetry.latency_ms =
+                    (total_samples as f32 / engine.sample_rate.max(8_000) as f32) * 1000.0;
+            } else {
+                self.telemetry.buffer_size = engine.buffer_size;
+                self.telemetry.latency_ms =
+                    Self::calc_latency_ms(engine.buffer_size, engine.sample_rate);
+            }
         } else if self.config.ui.demo_mode {
             self.engine_status = EngineStatus::Demo;
             let (in_p, in_r, out_p, out_r) = self.demo_source.step(dt);

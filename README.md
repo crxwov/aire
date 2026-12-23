@@ -9,7 +9,7 @@
 *by deytt. · полностью локально · без аккаунтов, телеметрии и подписок*
 
 <p>
-  <a href="https://github.com/crxwov/aire/releases"><img src="https://img.shields.io/badge/release-v0.1.2-FF3B30?style=flat-square" alt="Release v0.1.2" /></a>
+  <a href="https://github.com/crxwov/aire/releases"><img src="https://img.shields.io/badge/release-v0.1.4-FF3B30?style=flat-square" alt="Release v0.1.4" /></a>
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-141414?style=flat-square" alt="Windows x64" />
   <img src="https://img.shields.io/badge/rust-edition%202024-141414?style=flat-square" alt="Rust 2024" />
   <img src="https://img.shields.io/badge/license-GPL--3.0--or--later-858585?style=flat-square" alt="GPL-3.0-or-later" />
@@ -62,12 +62,13 @@ flowchart LR
 
 ## Быстрый старт (Windows 10/11)
 
-1. Скачай `aire-0.1.2-x64.msi` из раздела [Releases](https://github.com/crxwov/aire/releases) (рядом лежит `.sha256` для проверки целостности).
+1. Скачай `aire-0.1.4-x64.msi` из раздела [Releases](https://github.com/crxwov/aire/releases) (рядом лежит `.sha256` для проверки целостности).
    > Установщик пока без publisher-подписи, поэтому Windows может показать предупреждение — сверь SHA-256 перед запуском.
 2. Поставь `aire.` (ставится в `C:\Program Files\aire\`).
-3. Для маршрутизации в Discord / OBS / Telegram до выхода собственного драйвера `aire microphone` используется **[VB-CABLE](https://vb-audio.com/Cable/)**:
+3. Для стабильной маршрутизации в Discord / OBS / Telegram сейчас рекомендуется **[VB-CABLE](https://vb-audio.com/Cable/)**:
    - в **aire.** выбери свой микрофон на входе и **`CABLE Input (VB-Audio Virtual Cable)`** на выходе;
    - в **Discord / OBS / Telegram** выбери **`CABLE Output (VB-Audio Virtual Cable)`** как устройство ввода (микрофон).
+   > Собственный kernel-драйвер `AireVirtualMic.sys` уже есть в `drivers/windows/aire-virtual-mic/`, но он **экспериментальный** (тестировать в VM с Driver Verifier, для обычных пользователей требуется WHQL-подпись Microsoft — см. [`docs/DRIVER_SIGNING.md`](docs/DRIVER_SIGNING.md)).
 4. **Voice Mirror (послушать себя):** нажми иконку **наушников** в правом верхнем углу — обработанный голос пойдёт в твои наушники/колонки, **не глуша** выход на `CABLE Input`. Выбрать устройство для прослушки можно в `Settings → Voice Mirror device`.
 
 > При первом запуске включается реальный **Live**-захват микрофона. Если аудиодвижок остановлен, можно включить `Demo` в `Settings` — он честно помечается оранжевым индикатором `Demo`.
@@ -115,7 +116,7 @@ cargo run -p aire-app
 
 # Релизная сборка + Windows x64 MSI
 cargo build --release -p aire-app
-powershell -NoProfile -ExecutionPolicy Bypass -File installer\windows\Build-Msi.ps1 -ProductVersion 0.1.2
+powershell -NoProfile -ExecutionPolicy Bypass -File installer\windows\Build-Msi.ps1 -ProductVersion 0.1.4
 ```
 
 Живой тест на реальных аудиоустройствах машины:

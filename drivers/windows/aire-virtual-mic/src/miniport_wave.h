@@ -72,6 +72,10 @@ private:
     BOOLEAN m_TimerActive;
     KSPIN_LOCK m_PosLock;
 
+    LARGE_INTEGER m_QpcFreq;
+    LARGE_INTEGER m_LastQpc;
+    double m_FracFrames;
+
     float m_ScratchMono[1024];
 };
 

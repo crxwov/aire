@@ -1,10 +1,17 @@
 #include <initguid.h>
 #include <portcls.h>
+#include <wdmsec.h>
 #include <ksmedia.h>
 #include "../shared/aire_vmic_ioctl.h"
 #include "ring_buffer.h"
 #include "miniport_wave.h"
 #include "miniport_topo.h"
+
+// {B9B3B8E2-7C4E-42B7-9A1E-42F7E28B1D09}
+DEFINE_GUID(
+    AIRE_VMIC_CONTROL_CLASS_GUID,
+    0xb9b3b8e2, 0x7c4e, 0x42b7, 0x9a, 0x1e, 0x42, 0xf7, 0xe2, 0x8b, 0x1d, 0x09
+);
 
 namespace {
 
@@ -14,6 +21,7 @@ static PDEVICE_OBJECT g_ControlDevice = nullptr;
 static PDRIVER_DISPATCH g_PcDispatchCreate = nullptr;
 static PDRIVER_DISPATCH g_PcDispatchClose = nullptr;
 static PDRIVER_DISPATCH g_PcDispatchDeviceControl = nullptr;
+static PDRIVER_UNLOAD g_PcDriverUnload = nullptr;
 
 NTSTATUS ControlDispatchCreateClose(PDEVICE_OBJECT DeviceObject, PIRP Irp) {
     if (DeviceObject == g_ControlDevice) {
@@ -157,7 +165,7 @@ NTSTATUS AddDevice(PDRIVER_OBJECT DriverObject, PDEVICE_OBJECT PhysicalDeviceObj
     );
 }
 
-VOID DriverUnload(PDRIVER_OBJECT) {
+VOID DriverUnload(PDRIVER_OBJECT DriverObject) {
     UNICODE_STRING dosName = RTL_CONSTANT_STRING(AIRE_VMIC_DOS_DEVICE_NAME);
     IoDeleteSymbolicLink(&dosName);
     if (g_ControlDevice) {
@@ -165,6 +173,9 @@ VOID DriverUnload(PDRIVER_OBJECT) {
         g_ControlDevice = nullptr;
     }
     g_Ring.Cleanup();
+    if (g_PcDriverUnload) {
+        g_PcDriverUnload(DriverObject);
+    }
 }
 
 } // namespace
@@ -188,17 +199,21 @@ extern "C" NTSTATUS DriverEntry(
         return status;
     }
 
-    // Create auxiliary control device for user-mode audio injection (\\.\AireVirtualMic).
+    // Create auxiliary control device with explicit SDDL:
+    // SYSTEM & Admins = full access, Authenticated Users = read/write audio only.
     UNICODE_STRING ntName = RTL_CONSTANT_STRING(AIRE_VMIC_NT_DEVICE_NAME);
     UNICODE_STRING dosName = RTL_CONSTANT_STRING(AIRE_VMIC_DOS_DEVICE_NAME);
+    UNICODE_STRING sddl = RTL_CONSTANT_STRING(L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;AU)");
 
-    status = IoCreateDevice(
+    status = IoCreateDeviceSecure(
         DriverObject,
         0,
         &ntName,
         FILE_DEVICE_SOUND,
         FILE_DEVICE_SECURE_OPEN,
         FALSE,
+        &sddl,
+        &AIRE_VMIC_CONTROL_CLASS_GUID,
         &g_ControlDevice
     );
     if (!NT_SUCCESS(status)) {
@@ -220,6 +235,7 @@ extern "C" NTSTATUS DriverEntry(
     g_PcDispatchCreate = DriverObject->MajorFunction[IRP_MJ_CREATE];
     g_PcDispatchClose = DriverObject->MajorFunction[IRP_MJ_CLOSE];
     g_PcDispatchDeviceControl = DriverObject->MajorFunction[IRP_MJ_DEVICE_CONTROL];
+    g_PcDriverUnload = DriverObject->DriverUnload;
 
     DriverObject->MajorFunction[IRP_MJ_CREATE] = ControlDispatchCreateClose;
     DriverObject->MajorFunction[IRP_MJ_CLOSE] = ControlDispatchCreateClose;

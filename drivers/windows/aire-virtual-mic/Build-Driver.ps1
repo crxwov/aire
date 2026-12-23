@@ -1,5 +1,5 @@
 param(
-    [string]$Version = '0.1.3',
+    [string]$Version = '0.1.4',
     [string]$WdkVersion = '10.0.26100.0',
     [switch]$TestSign,
     [string]$PfxPath = '',
@@ -63,7 +63,7 @@ Write-Host "Linking AireVirtualMic.sys..."
 & $link /nologo /DRIVER /SUBSYSTEM:NATIVE,10.00 /MACHINE:X64 /OPT:REF /OPT:ICF `
     /INTEGRITYCHECK /ENTRY:DriverEntry "/MERGE:_TEXT=.text;_PAGE=PAGE" `
     /LIBPATH:"$libKm" `
-    portcls.lib ksguid.lib ntoskrnl.lib hal.lib libcntpr.lib BufferOverflowFastFailK.lib `
+    portcls.lib ksguid.lib ntoskrnl.lib hal.lib wdmsec.lib libcntpr.lib BufferOverflowFastFailK.lib `
     /OUT:"$sysPath" /PDB:"$pdbPath" $objs
 if ($LASTEXITCODE -ne 0) { throw 'Linking failed for AireVirtualMic.sys' }
 

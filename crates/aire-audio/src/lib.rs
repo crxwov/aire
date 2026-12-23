@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Instant;
 
 use aire_analyzer::amp_to_meter_db;
-use aire_dsp::{DspChain, ProcessSpec, SignalChainParams};
+use aire_dsp::{DspChain, ProcessSpec, RtChainSnapshot, SignalChainParams};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{BufferSize, SampleFormat, Stream, StreamConfig};
 use rtrb::{Consumer, Producer, RingBuffer};
@@ -46,9 +46,11 @@ pub struct AudioDeviceInfo {
 }
 
 /// Lock-free commands sent from the UI thread to the real-time DSP thread.
-#[derive(Debug, Clone)]
+/// Every variant is `Copy`/stack-only so nothing is ever freed on the audio thread.
+#[derive(Debug, Clone, Copy)]
+#[allow(clippy::large_enum_variant)]
 pub enum DspCommand {
-    UpdateChain(Box<SignalChainParams>),
+    UpdateChain(RtChainSnapshot),
     SetMonitoring(bool),
     ResetDsp,
 }
@@ -62,6 +64,8 @@ pub struct AudioTelemetryAtomics {
     pub out_rms_db: AtomicU32,
     pub cpu_percent: AtomicU32,
     pub comp_gr_db: AtomicU32,
+    pub actual_block_frames: AtomicU32,
+    pub ring_fill_samples: AtomicU32,
     pub stream_error: AtomicBool,
     pub active: AtomicBool,
     pub monitoring: AtomicBool,
@@ -76,6 +80,8 @@ impl Default for AudioTelemetryAtomics {
             out_rms_db: AtomicU32::new((-60.0_f32).to_bits()),
             cpu_percent: AtomicU32::new(0.0_f32.to_bits()),
             comp_gr_db: AtomicU32::new(0.0_f32.to_bits()),
+            actual_block_frames: AtomicU32::new(0),
+            ring_fill_samples: AtomicU32::new(0),
             stream_error: AtomicBool::new(false),
             active: AtomicBool::new(false),
             monitoring: AtomicBool::new(true),
@@ -124,6 +130,8 @@ pub struct AudioMetricsSnapshot {
     pub out_rms_db: f32,
     pub cpu_percent: f32,
     pub comp_gr_db: f32,
+    pub actual_block_frames: u32,
+    pub ring_fill_samples: u32,
     pub stream_error: bool,
     pub active: bool,
 }
@@ -193,12 +201,22 @@ impl AudioEngine {
         let out_channels = out_default.channels().max(1);
         let buffer_size = preferred_buffer_size.clamp(64, 2048);
 
-        let in_config = StreamConfig {
+        let in_config_fixed = StreamConfig {
+            channels: in_channels,
+            sample_rate: in_default.sample_rate(),
+            buffer_size: BufferSize::Fixed(buffer_size),
+        };
+        let out_config_fixed = StreamConfig {
+            channels: out_channels,
+            sample_rate: use_sr,
+            buffer_size: BufferSize::Fixed(buffer_size),
+        };
+        let in_config_default = StreamConfig {
             channels: in_channels,
             sample_rate: in_default.sample_rate(),
             buffer_size: BufferSize::Default,
         };
-        let out_config = StreamConfig {
+        let out_config_default = StreamConfig {
             channels: out_channels,
             sample_rate: use_sr,
             buffer_size: BufferSize::Default,
@@ -209,7 +227,7 @@ impl AudioEngine {
         let (fft_tx, fft_rx) = RingBuffer::<f32>::new(FFT_RING_CAPACITY);
         let (mirror_tx, mirror_rx) = RingBuffer::<f32>::new(RING_CAPACITY);
 
-        let (vmic_bridge, vmic_tx) = match vmic::VmicBridge::try_start() {
+        let (vmic_bridge, vmic_tx) = match vmic::VmicBridge::try_start(use_sr) {
             Some((bridge, tx)) => (Some(bridge), Some(tx)),
             None => (None, None),
         };
@@ -224,13 +242,39 @@ impl AudioEngine {
         let out_format = out_default.sample_format();
         let in_ratio = in_default.sample_rate() as f32 / use_sr as f32;
 
-        let input_stream = build_input_stream(
+        let input_stream = match build_input_stream(
             &input_device,
-            &in_config,
+            &in_config_fixed,
             in_format,
             in_tx,
             Arc::clone(&telemetry),
-        )?;
+        ) {
+            Ok(s) => s,
+            Err(_) => {
+                // Device rejected BufferSize::Fixed; create a fresh ring and retry with Default.
+                let (in_tx_fb, in_rx_fb) = RingBuffer::<f32>::new(RING_CAPACITY);
+                let _ = in_rx;
+                return Self::start_with_configs(
+                    input_device,
+                    output_device,
+                    input_name,
+                    output_name,
+                    monitor_device_name,
+                    &host,
+                    in_config_default,
+                    out_config_default,
+                    in_format,
+                    out_format,
+                    use_sr,
+                    buffer_size,
+                    in_ratio,
+                    in_tx_fb,
+                    in_rx_fb,
+                    initial_chain,
+                    monitoring_enabled,
+                );
+            }
+        };
 
         let mut chain = DspChain::new();
         chain.prepare(ProcessSpec {
@@ -240,9 +284,9 @@ impl AudioEngine {
         });
         chain.apply_params(&initial_chain);
 
-        let output_stream = build_output_stream(
+        let output_stream = match build_output_stream(
             &output_device,
-            &out_config,
+            &out_config_fixed,
             out_format,
             in_rx,
             cmd_rx,
@@ -252,7 +296,31 @@ impl AudioEngine {
             chain,
             Arc::clone(&telemetry),
             in_ratio,
-        )?;
+        ) {
+            Ok(s) => s,
+            Err(_) => {
+                let (in_tx_fb, in_rx_fb) = RingBuffer::<f32>::new(RING_CAPACITY);
+                return Self::start_with_configs(
+                    input_device,
+                    output_device,
+                    input_name,
+                    output_name,
+                    monitor_device_name,
+                    &host,
+                    in_config_default,
+                    out_config_default,
+                    in_format,
+                    out_format,
+                    use_sr,
+                    buffer_size,
+                    in_ratio,
+                    in_tx_fb,
+                    in_rx_fb,
+                    initial_chain,
+                    monitoring_enabled,
+                );
+            }
+        };
 
         // Optional Voice Mirror stream: sends processed voice to user's headphones/speakers
         // independently of the primary output (e.g. VB-CABLE).
@@ -312,8 +380,122 @@ impl AudioEngine {
         })
     }
 
-    pub fn send_chain_update(&mut self, params: SignalChainParams) {
-        let _ = self.cmd_tx.push(DspCommand::UpdateChain(Box::new(params)));
+    #[allow(clippy::too_many_arguments)]
+    fn start_with_configs(
+        input_device: cpal::Device,
+        output_device: cpal::Device,
+        input_name: String,
+        output_name: String,
+        monitor_device_name: Option<&str>,
+        host: &cpal::Host,
+        in_config: StreamConfig,
+        out_config: StreamConfig,
+        in_format: SampleFormat,
+        out_format: SampleFormat,
+        use_sr: u32,
+        buffer_size: u32,
+        in_ratio: f32,
+        in_tx: Producer<f32>,
+        in_rx: Consumer<f32>,
+        initial_chain: SignalChainParams,
+        monitoring_enabled: bool,
+    ) -> Result<Self, AudioError> {
+        let (cmd_tx, cmd_rx) = RingBuffer::<DspCommand>::new(CMD_CAPACITY);
+        let (fft_tx, fft_rx) = RingBuffer::<f32>::new(FFT_RING_CAPACITY);
+        let (mirror_tx, mirror_rx) = RingBuffer::<f32>::new(RING_CAPACITY);
+        let (vmic_bridge, vmic_tx) = match vmic::VmicBridge::try_start(use_sr) {
+            Some((bridge, tx)) => (Some(bridge), Some(tx)),
+            None => (None, None),
+        };
+        let telemetry = Arc::new(AudioTelemetryAtomics::default());
+        telemetry
+            .monitoring
+            .store(monitoring_enabled, Ordering::Relaxed);
+        telemetry.active.store(true, Ordering::Relaxed);
+        let input_stream = build_input_stream(
+            &input_device,
+            &in_config,
+            in_format,
+            in_tx,
+            Arc::clone(&telemetry),
+        )?;
+        let mut chain = DspChain::new();
+        chain.prepare(ProcessSpec {
+            sample_rate: use_sr,
+            max_block_size: MAX_RT_BLOCK,
+            channels: 1,
+        });
+        chain.apply_params(&initial_chain);
+        let output_stream = build_output_stream(
+            &output_device,
+            &out_config,
+            out_format,
+            in_rx,
+            cmd_rx,
+            fft_tx,
+            mirror_tx,
+            vmic_tx,
+            chain,
+            Arc::clone(&telemetry),
+            in_ratio,
+        )?;
+        let (monitor_stream, monitor_name) =
+            match resolve_monitor_device(host, monitor_device_name, &output_name) {
+                Some(mon_dev) => {
+                    let m_name = mon_dev.to_string();
+                    match mon_dev.default_output_config() {
+                        Ok(mon_default) => {
+                            let mon_config = StreamConfig {
+                                channels: mon_default.channels().max(1),
+                                sample_rate: mon_default.sample_rate(),
+                                buffer_size: BufferSize::Default,
+                            };
+                            let mon_ratio = use_sr as f32 / mon_default.sample_rate() as f32;
+                            match build_monitor_stream(
+                                &mon_dev,
+                                &mon_config,
+                                mon_default.sample_format(),
+                                mirror_rx,
+                                Arc::clone(&telemetry),
+                                mon_ratio,
+                            ) {
+                                Ok(s) => match s.play() {
+                                    Ok(()) => (Some(s), Some(m_name)),
+                                    Err(_) => (None, None),
+                                },
+                                Err(_) => (None, None),
+                            }
+                        }
+                        Err(_) => (None, None),
+                    }
+                }
+                None => (None, None),
+            };
+        input_stream
+            .play()
+            .map_err(|e| AudioError::PlayStream(e.to_string()))?;
+        output_stream
+            .play()
+            .map_err(|e| AudioError::PlayStream(e.to_string()))?;
+        Ok(Self {
+            _input_stream: input_stream,
+            _output_stream: output_stream,
+            _monitor_stream: monitor_stream,
+            _vmic_bridge: vmic_bridge,
+            cmd_tx,
+            fft_rx,
+            telemetry,
+            sample_rate: use_sr,
+            buffer_size,
+            input_name,
+            output_name,
+            monitor_name,
+        })
+    }
+
+    pub fn send_chain_update(&mut self, params: &SignalChainParams) {
+        let snap = RtChainSnapshot::from_params(params);
+        let _ = self.cmd_tx.push(DspCommand::UpdateChain(snap));
     }
 
     pub fn set_monitoring(&mut self, enabled: bool) {
@@ -345,6 +527,8 @@ impl AudioEngine {
             out_rms_db: f32::from_bits(self.telemetry.out_rms_db.load(Ordering::Relaxed)),
             cpu_percent: f32::from_bits(self.telemetry.cpu_percent.load(Ordering::Relaxed)),
             comp_gr_db: f32::from_bits(self.telemetry.comp_gr_db.load(Ordering::Relaxed)),
+            actual_block_frames: self.telemetry.actual_block_frames.load(Ordering::Relaxed),
+            ring_fill_samples: self.telemetry.ring_fill_samples.load(Ordering::Relaxed),
             stream_error: self.telemetry.stream_error.load(Ordering::Relaxed),
             active: self.telemetry.active.load(Ordering::Relaxed),
         }
@@ -439,10 +623,10 @@ fn build_input_stream(
         err_flag.stream_error.store(true, Ordering::Relaxed);
         err_flag.active.store(false, Ordering::Relaxed);
     };
-
+    let cfg = *config;
     let stream = match format {
         SampleFormat::F32 => device.build_input_stream(
-            *config,
+            cfg,
             move |data: &[f32], _| {
                 let inv = 1.0 / channels as f32;
                 for frame in data.chunks_exact(channels) {
@@ -457,7 +641,7 @@ fn build_input_stream(
             None,
         ),
         SampleFormat::I16 => device.build_input_stream(
-            *config,
+            cfg,
             move |data: &[i16], _| {
                 let inv = 1.0 / (channels as f32 * i16::MAX as f32);
                 for frame in data.chunks_exact(channels) {
@@ -472,7 +656,7 @@ fn build_input_stream(
             None,
         ),
         SampleFormat::I32 => device.build_input_stream(
-            *config,
+            cfg,
             move |data: &[i32], _| {
                 let inv = 1.0 / (channels as f32 * i32::MAX as f32);
                 for frame in data.chunks_exact(channels) {
@@ -487,7 +671,7 @@ fn build_input_stream(
             None,
         ),
         SampleFormat::U16 => device.build_input_stream(
-            *config,
+            cfg,
             move |data: &[u16], _| {
                 let inv = 1.0 / (channels as f32 * 32_768.0);
                 for frame in data.chunks_exact(channels) {
@@ -503,7 +687,6 @@ fn build_input_stream(
         ),
         other => return Err(AudioError::UnsupportedFormat(other)),
     };
-
     stream.map_err(|e| AudioError::BuildStream(e.to_string()))
 }
 
@@ -518,6 +701,7 @@ struct OutputState {
     mono_buf: Box<[f32; MAX_RT_BLOCK]>,
     in_ratio: f32,
     resample_phase: f32,
+    prev_in_sample: f32,
     last_in_sample: f32,
     sample_rate: u32,
 }
@@ -526,7 +710,7 @@ impl OutputState {
     fn drain_commands(&mut self) {
         while let Ok(cmd) = self.cmd_rx.pop() {
             match cmd {
-                DspCommand::UpdateChain(params) => self.chain.apply_params(&params),
+                DspCommand::UpdateChain(snap) => self.chain.apply_rt_snapshot(&snap),
                 DspCommand::SetMonitoring(enabled) => {
                     self.telemetry.monitoring.store(enabled, Ordering::Relaxed);
                 }
@@ -540,20 +724,42 @@ impl OutputState {
         self.drain_commands();
 
         let n = frames.min(MAX_RT_BLOCK);
+        let fill = self.in_rx.slots();
+        let target_fill = (n * 2).clamp(256, 1024);
+
+        // Hard trim extreme overflow so latency can never creep up to hundreds of ms.
+        if fill > target_fill * 4 {
+            let drop_count = fill - target_fill * 2;
+            for _ in 0..drop_count {
+                let _ = self.in_rx.pop();
+            }
+        }
+
+        // Gentle clock-drift governor (±0.25%) keeps input ring near `target_fill`.
+        let fill_after = self.in_rx.slots();
+        let err = fill_after as f32 - target_fill as f32;
+        let drift_corr = (err * 0.000_004).clamp(-0.0025, 0.0025);
+        let step = (self.in_ratio + drift_corr).clamp(0.25, 4.0);
+
         let mut in_peak = 0.0_f32;
         let mut in_sq = 0.0_f32;
 
-        // Pull mono samples from lock-free input ring (simple linear rate matching when needed).
+        // Pull mono samples with linear interpolation for clean 44.1 <-> 48 kHz conversion.
         for i in 0..n {
-            let sample = if (self.in_ratio - 1.0).abs() < 0.001 {
-                self.in_rx.pop().unwrap_or(0.0)
+            let sample = if (step - 1.0).abs() < 0.000_05 {
+                let s = self.in_rx.pop().unwrap_or(self.last_in_sample);
+                self.prev_in_sample = self.last_in_sample;
+                self.last_in_sample = s;
+                s
             } else {
-                self.resample_phase += self.in_ratio;
+                self.resample_phase += step;
                 while self.resample_phase >= 1.0 {
                     self.resample_phase -= 1.0;
+                    self.prev_in_sample = self.last_in_sample;
                     self.last_in_sample = self.in_rx.pop().unwrap_or(self.last_in_sample);
                 }
-                self.last_in_sample
+                self.prev_in_sample
+                    + (self.last_in_sample - self.prev_in_sample) * self.resample_phase
             };
             let abs = sample.abs();
             if abs > in_peak {
@@ -562,6 +768,13 @@ impl OutputState {
             in_sq += sample * sample;
             self.mono_buf[i] = sample;
         }
+
+        self.telemetry
+            .actual_block_frames
+            .store(n as u32, Ordering::Relaxed);
+        self.telemetry
+            .ring_fill_samples
+            .store(fill_after as u32, Ordering::Relaxed);
 
         self.chain.process_block(&mut self.mono_buf[..n]);
 
@@ -646,6 +859,7 @@ fn build_output_stream(
         mono_buf: Box::new([0.0; MAX_RT_BLOCK]),
         in_ratio,
         resample_phase: 0.0,
+        prev_in_sample: 0.0,
         last_in_sample: 0.0,
         sample_rate: config.sample_rate,
     };

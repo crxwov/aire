@@ -2,7 +2,7 @@ use crate::dynamics::{
     CompressorParams, CompressorProcessor, DeEsserParams, DeEsserProcessor, DenoiseParams,
     DenoiseProcessor, GateParams, GateProcessor, LimiterParams, LimiterProcessor,
 };
-use crate::eq::{EqParams, ParametricEqProcessor};
+use crate::eq::{EqBandParams, EqParams, MAX_EQ_BANDS, ParametricEqProcessor};
 use crate::gain::GainProcessor;
 use crate::processor::{AudioProcessor, ProcessSpec};
 
@@ -96,6 +96,44 @@ impl SignalChainParams {
     }
 }
 
+/// Zero-allocation, `Copy` snapshot of the entire DSP chain for lock-free RT transport.
+/// Safe to send and drop inside real-time audio callbacks without touching the heap.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RtChainSnapshot {
+    pub order: [ProcessorId; 6],
+    pub input_gain_db: f32,
+    pub output_gain_db: f32,
+    pub denoise: DenoiseParams,
+    pub gate: GateParams,
+    pub eq_bypassed: bool,
+    pub eq_bands: [EqBandParams; MAX_EQ_BANDS],
+    pub eq_band_count: usize,
+    pub compressor: CompressorParams,
+    pub de_esser: DeEsserParams,
+    pub limiter: LimiterParams,
+}
+
+impl RtChainSnapshot {
+    pub fn from_params(params: &SignalChainParams) -> Self {
+        let mut eq_bands = [EqBandParams::default(); MAX_EQ_BANDS];
+        let count = params.eq.bands.len().min(MAX_EQ_BANDS);
+        eq_bands[..count].copy_from_slice(&params.eq.bands[..count]);
+        Self {
+            order: params.order,
+            input_gain_db: params.input_gain_db,
+            output_gain_db: params.output_gain_db,
+            denoise: params.denoise,
+            gate: params.gate,
+            eq_bypassed: params.eq.bypassed,
+            eq_bands,
+            eq_band_count: count,
+            compressor: params.compressor,
+            de_esser: params.de_esser,
+            limiter: params.limiter,
+        }
+    }
+}
+
 /// Real-time reorderable DSP processing chain.
 #[derive(Debug, Clone)]
 pub struct DspChain {
@@ -165,6 +203,20 @@ impl DspChain {
         self.compressor.apply_params(params.compressor);
         self.de_esser.apply_params(params.de_esser);
         self.limiter.apply_params(params.limiter);
+    }
+
+    /// Allocation-free update path for real-time audio callbacks.
+    pub fn apply_rt_snapshot(&mut self, snap: &RtChainSnapshot) {
+        self.order = snap.order;
+        self.input_gain.set_gain_db(snap.input_gain_db);
+        self.output_gain.set_gain_db(snap.output_gain_db);
+        self.denoise.apply_params(snap.denoise);
+        self.gate.apply_params(snap.gate);
+        self.eq
+            .apply_rt_bands(snap.eq_bypassed, &snap.eq_bands[..snap.eq_band_count]);
+        self.compressor.apply_params(snap.compressor);
+        self.de_esser.apply_params(snap.de_esser);
+        self.limiter.apply_params(snap.limiter);
     }
 
     pub fn set_order(&mut self, order: [ProcessorId; 6]) {

@@ -2,7 +2,7 @@
 //! to the native Windows virtual microphone driver (`\\.\AireVirtualMic`).
 //!
 //! Real-time CPAL callbacks only push samples into an `rtrb` ring buffer;
-//! all Win32 `DeviceIoControl` syscalls run on a dedicated writer thread.
+//! all resampling to 48 kHz and Win32 `DeviceIoControl` syscalls run on a dedicated writer thread.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,6 +12,7 @@ use std::time::Duration;
 use rtrb::{Consumer, Producer, RingBuffer};
 
 const VMIC_RING_CAPACITY: usize = 16_384;
+const VMIC_TARGET_SAMPLE_RATE: u32 = 48_000;
 const VMIC_CHUNK_SAMPLES: usize = 480; // 10 ms at 48 kHz
 
 #[cfg(target_os = "windows")]
@@ -32,16 +33,15 @@ impl std::fmt::Debug for VmicBridge {
 
 impl VmicBridge {
     /// Spawn a background writer thread connected to `\\.\AireVirtualMic`.
+    /// Resamples incoming audio from `source_sample_rate` to 48 kHz mono `f32`.
     /// Returns `None` if the native driver is not installed/running.
-    pub fn try_start() -> Option<(Self, Producer<f32>)> {
+    pub fn try_start(source_sample_rate: u32) -> Option<(Self, Producer<f32>)> {
         #[cfg(target_os = "windows")]
         {
             use std::ffi::c_void;
             use std::os::windows::ffi::OsStrExt;
             use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 
-            // SAFETY: We open the standard Win32 device handle with CreateFileW and wrap it
-            // immediately in OwnedHandle so it is guaranteed to be closed on drop.
             #[link(name = "kernel32")]
             unsafe extern "system" {
                 fn CreateFileW(
@@ -76,6 +76,7 @@ impl VmicBridge {
                 .chain(std::iter::once(0))
                 .collect();
 
+            // SAFETY: Standard Win32 CreateFileW call; handle is immediately wrapped in OwnedHandle.
             let raw = unsafe {
                 CreateFileW(
                     wide.as_ptr(),
@@ -95,25 +96,55 @@ impl VmicBridge {
             let (tx, mut rx): (Producer<f32>, Consumer<f32>) = RingBuffer::new(VMIC_RING_CAPACITY);
             let stop_flag = Arc::new(AtomicBool::new(false));
             let stop_clone = Arc::clone(&stop_flag);
+            let step = (source_sample_rate.max(8_000) as f32) / (VMIC_TARGET_SAMPLE_RATE as f32);
 
             let worker = thread::Builder::new()
                 .name("aire-vmic-writer".to_string())
                 .spawn(move || {
                     let mut chunk = [0.0_f32; VMIC_CHUNK_SAMPLES];
+                    let mut phase = 0.0_f32;
+                    let mut prev = 0.0_f32;
+                    let mut curr = 0.0_f32;
                     while !stop_clone.load(Ordering::Relaxed) {
-                        let avail = rx.slots();
-                        if avail == 0 {
+                        if rx.slots() == 0 {
                             thread::sleep(Duration::from_millis(2));
                             continue;
                         }
-                        let count = avail.min(VMIC_CHUNK_SAMPLES);
-                        for slot in chunk.iter_mut().take(count) {
-                            *slot = rx.pop().unwrap_or(0.0);
+                        let mut produced = 0usize;
+                        if (step - 1.0).abs() < 0.001 {
+                            while produced < VMIC_CHUNK_SAMPLES {
+                                if let Ok(s) = rx.pop() {
+                                    chunk[produced] = s;
+                                    produced += 1;
+                                } else {
+                                    break;
+                                }
+                            }
+                        } else {
+                            while produced < VMIC_CHUNK_SAMPLES && rx.slots() > 0 {
+                                while phase >= 1.0 {
+                                    if let Ok(s) = rx.pop() {
+                                        prev = curr;
+                                        curr = s;
+                                        phase -= 1.0;
+                                    } else {
+                                        break;
+                                    }
+                                }
+                                if phase >= 1.0 {
+                                    break;
+                                }
+                                chunk[produced] = prev + (curr - prev) * phase;
+                                phase += step;
+                                produced += 1;
+                            }
+                        }
+                        if produced == 0 {
+                            continue;
                         }
                         let mut returned = 0_u32;
-                        let bytes = (count * std::mem::size_of::<f32>()) as u32;
-                        // SAFETY: `handle` is a valid open device handle for the entire thread
-                        // lifetime; `chunk[..count]` is valid initialized memory of size `bytes`.
+                        let bytes = (produced * std::mem::size_of::<f32>()) as u32;
+                        // SAFETY: `handle` is valid for thread lifetime; `chunk[..produced]` is initialized.
                         let ok = unsafe {
                             DeviceIoControl(
                                 handle.as_raw_handle(),
@@ -144,6 +175,7 @@ impl VmicBridge {
 
         #[cfg(not(target_os = "windows"))]
         {
+            let _ = source_sample_rate;
             None
         }
     }

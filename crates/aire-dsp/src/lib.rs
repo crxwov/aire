@@ -14,7 +14,7 @@ pub mod processor;
 pub mod smoother;
 
 pub use biquad::{BiquadCoeffs, BiquadState, FilterType};
-pub use chain::{DspChain, ProcessorId, SignalChainParams};
+pub use chain::{DspChain, ProcessorId, RtChainSnapshot, SignalChainParams};
 pub use dynamics::{
     CompressorParams, CompressorProcessor, DeEsserParams, DeEsserProcessor, DenoiseParams,
     DenoiseProcessor, GateParams, GateProcessor, LimiterParams, LimiterProcessor,

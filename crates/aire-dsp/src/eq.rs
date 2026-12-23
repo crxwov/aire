@@ -232,14 +232,19 @@ impl Default for ParametricEqProcessor {
 
 impl ParametricEqProcessor {
     pub fn apply_params(&mut self, params: &EqParams) {
-        self.bypassed = params.bypassed;
-        self.active_count = params.bands.len().min(MAX_EQ_BANDS);
+        self.apply_rt_bands(params.bypassed, &params.bands);
+    }
+
+    /// Allocation-free update path for real-time audio callbacks.
+    pub fn apply_rt_bands(&mut self, bypassed: bool, bands: &[EqBandParams]) {
+        self.bypassed = bypassed;
+        self.active_count = bands.len().min(MAX_EQ_BANDS);
         let sr = self.sample_rate as f32;
         self.solo_active = false;
 
         for i in 0..MAX_EQ_BANDS {
             if i < self.active_count {
-                let p = params.bands[i].clamped();
+                let p = bands[i].clamped();
                 let changed_filter = self.slots[i].params.filter_type != p.filter_type
                     || (self.slots[i].params.freq_hz - p.freq_hz).abs() > 0.01
                     || (self.slots[i].params.gain_db - p.gain_db).abs() > 0.001

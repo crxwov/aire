@@ -178,10 +178,12 @@ AireMiniportWaveRTStream::AireMiniportWaveRTStream(
       m_BufferSize(0),
       m_WriteOffset(0),
       m_TotalWrittenBytes(0),
-      m_TimerActive(FALSE) {
+      m_TimerActive(FALSE),
+      m_FracFrames(0.0) {
     if (m_PortStream) {
         m_PortStream->AddRef();
     }
+    m_LastQpc = KeQueryPerformanceCounter(&m_QpcFreq);
     KeInitializeSpinLock(&m_PosLock);
     KeInitializeTimerEx(&m_Timer, NotificationTimer);
     KeInitializeDpc(&m_Dpc, StreamDpcRoutine, this);
@@ -205,6 +207,7 @@ STDMETHODIMP_(ULONG) AireMiniportWaveRTStream::AddRef() {
 STDMETHODIMP_(ULONG) AireMiniportWaveRTStream::Release() {
     LONG ref = InterlockedDecrement(&m_RefCount);
     if (ref == 0) {
+        this->~AireMiniportWaveRTStream();
         ExFreePoolWithTag(this, AIRE_WAVE_POOL_TAG);
     }
     return static_cast<ULONG>(ref);
@@ -315,6 +318,8 @@ STDMETHODIMP AireMiniportWaveRTStream::SetState(KSSTATE State) {
     m_State = State;
     if (State == KSSTATE_RUN) {
         if (!m_TimerActive) {
+            m_LastQpc = KeQueryPerformanceCounter(&m_QpcFreq);
+            m_FracFrames = 0.0;
             LARGE_INTEGER due;
             due.QuadPart = -100000LL; // 10 ms
             KeSetTimerEx(&m_Timer, due, 10, &m_Dpc);
@@ -345,8 +350,30 @@ VOID AireMiniportWaveRTStream::OnTimerTick() {
         return;
     }
 
-    // 10 ms at 48 kHz = 480 mono frames.
-    const ULONG frames = 480;
+    // Track real wall-clock elapsed frames via QPC to avoid timer-jitter drift.
+    LARGE_INTEGER now = KeQueryPerformanceCounter(nullptr);
+    ULONG frames = 480;
+    if (m_QpcFreq.QuadPart > 0 && now.QuadPart > m_LastQpc.QuadPart) {
+        double elapsedSec =
+            static_cast<double>(now.QuadPart - m_LastQpc.QuadPart) /
+            static_cast<double>(m_QpcFreq.QuadPart);
+        m_LastQpc = now;
+        double exactFrames = elapsedSec * static_cast<double>(m_Format.SampleRate) + m_FracFrames;
+        if (exactFrames > 1024.0) {
+            exactFrames = 1024.0;
+            m_FracFrames = 0.0;
+        } else if (exactFrames < 0.0) {
+            exactFrames = 0.0;
+            m_FracFrames = 0.0;
+        }
+        frames = static_cast<ULONG>(exactFrames);
+        m_FracFrames = exactFrames - static_cast<double>(frames);
+    } else {
+        m_LastQpc = now;
+    }
+    if (frames == 0) {
+        return;
+    }
     const ULONG monoBytes = frames * sizeof(float);
     m_Ring->ReadAtDpc(reinterpret_cast<PUCHAR>(m_ScratchMono), monoBytes);
 
