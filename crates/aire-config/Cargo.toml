@@ -1,0 +1,17 @@
+[package]
+name = "aire-config"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Versioned TOML configuration, validation, and presets for aire."
+
+[dependencies]
+aire-dsp = { workspace = true, features = ["serde"] }
+aire-platform.workspace = true
+serde.workspace = true
+toml.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

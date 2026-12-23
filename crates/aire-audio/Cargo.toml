@@ -1,0 +1,17 @@
+[package]
+name = "aire-audio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "CPAL real-time audio engine with lock-free SPSC rings for aire."
+
+[dependencies]
+aire-dsp.workspace = true
+aire-analyzer.workspace = true
+cpal.workspace = true
+rtrb.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,13 @@
+[package]
+name = "aire-platform"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Platform helpers, OS directories, and virtual microphone status for aire."
+
+[dependencies]
+directories.workspace = true
+
+[lints]
+workspace = true

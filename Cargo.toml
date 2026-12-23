@@ -1,0 +1,53 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/aire-app",
+    "crates/aire-ui",
+    "crates/aire-core",
+    "crates/aire-audio",
+    "crates/aire-dsp",
+    "crates/aire-analyzer",
+    "crates/aire-config",
+    "crates/aire-platform",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+authors = ["deytt."]
+
+[workspace.dependencies]
+aire-dsp = { path = "crates/aire-dsp" }
+aire-analyzer = { path = "crates/aire-analyzer" }
+aire-config = { path = "crates/aire-config" }
+aire-platform = { path = "crates/aire-platform" }
+aire-audio = { path = "crates/aire-audio" }
+aire-core = { path = "crates/aire-core" }
+aire-ui = { path = "crates/aire-ui" }
+
+eframe = "0.38.1"
+egui = "0.38.1"
+cpal = "0.18.2"
+rustfft = "6.4.1"
+rtrb = "0.4.1"
+serde = { version = "1.0.230", features = ["derive"] }
+toml = "1.2.3"
+directories = "6.0.0"
+thiserror = "2.0.24"
+anyhow = "1.0.105"
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+
+[workspace.lints.rust]
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = "warn"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

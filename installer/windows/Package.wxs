@@ -1,0 +1,83 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package Id="DEYTT.Aire.Windows"
+           ProductCode="$(var.SetupProductCode)"
+           Name="aire."
+           Manufacturer="deytt."
+           Language="1033"
+           Version="$(var.ProductVersion)"
+           Scope="perMachine">
+    <Icon Id="AireIcon.exe" SourceFile="$(var.PackageStageDir)/aire.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AireIcon.exe" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/crxwov/aire" />
+    <Property Id="ARPCOMMENTS" Value="aire. by deytt. — real-time microphone processor." />
+
+    <MajorUpgrade Schedule="afterInstallInitialize"
+                  AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of aire. is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="DEYTTDIR" Name="DEYTT">
+        <Directory Id="INSTALLFOLDER" Name="aire">
+          <Component Id="MainExecutable" Guid="B3A7E4A1-8E6B-4E2A-9C31-2B7D9F44A101" Bitness="always64">
+            <File Id="AireExe" Source="$(var.PackageStageDir)/aire.exe" KeyPath="yes" />
+          </Component>
+          <Component Id="LicenseFile" Guid="C4B8F5B2-9F7C-4F3B-AD42-3C8EAF55B202" Bitness="always64">
+            <File Id="LicenseTxt" Source="$(var.PackageStageDir)/LICENSE" KeyPath="yes" />
+          </Component>
+          <Component Id="AppIconFile" Guid="D5C906C3-A08D-404C-BE53-4D9FB066C303" Bitness="always64">
+            <File Id="AireIco" Source="$(var.PackageStageDir)/aire.ico" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="aire.">
+        <Component Id="StartMenuShortcut" Guid="E6DA17D4-B19E-415D-CF64-5EA0C177D404" Bitness="always64">
+          <Shortcut Id="AireStartMenuShortcut"
+                    Name="aire."
+                    Description="Real-time microphone processor by deytt."
+                    Target="[#AireExe]"
+                    WorkingDirectory="INSTALLFOLDER"
+                    Icon="AireIcon.exe" />
+          <RemoveFolder Id="CleanStartMenuFolder" On="uninstall" />
+          <RegistryValue Root="HKCU"
+                         Key="Software\DEYTT\aire"
+                         Name="StartMenuInstalled"
+                         Type="integer"
+                         Value="1"
+                         KeyPath="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="DesktopFolder">
+      <Component Id="DesktopShortcut" Guid="F7EB28E5-C2AF-426E-D075-6FB1D288E505" Bitness="always64">
+        <Shortcut Id="AireDesktopShortcut"
+                  Name="aire."
+                  Description="Real-time microphone processor by deytt."
+                  Target="[#AireExe]"
+                  WorkingDirectory="INSTALLFOLDER"
+                  Icon="AireIcon.exe" />
+        <RegistryValue Root="HKCU"
+                       Key="Software\DEYTT\aire"
+                       Name="DesktopInstalled"
+                       Type="integer"
+                       Value="1"
+                       KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+
+    <Feature Id="MainFeature" Title="aire." Level="1">
+      <ComponentRef Id="MainExecutable" />
+      <ComponentRef Id="LicenseFile" />
+      <ComponentRef Id="AppIconFile" />
+      <ComponentRef Id="StartMenuShortcut" />
+      <ComponentRef Id="DesktopShortcut" />
+    </Feature>
+
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+  </Package>
+</Wix>

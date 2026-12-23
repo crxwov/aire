@@ -1,0 +1,15 @@
+/target
+**/*.rs.bk
+*.pdb
+*.msi
+*.wixpdb
+*.sha256
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db
+*.log
+installer/windows/bin/
+installer/windows/obj/
+installer/windows/stage/

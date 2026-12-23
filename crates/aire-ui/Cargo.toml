@@ -1,0 +1,18 @@
+[package]
+name = "aire-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Custom egui design system and Studio interface for aire."
+
+[dependencies]
+aire-core.workspace = true
+aire-dsp.workspace = true
+aire-analyzer.workspace = true
+aire-config.workspace = true
+aire-platform.workspace = true
+egui.workspace = true
+
+[lints]
+workspace = true

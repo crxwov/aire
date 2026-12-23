@@ -1,0 +1,24 @@
+[package]
+name = "aire-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Desktop application entry point for aire. by deytt."
+
+[[bin]]
+name = "aire"
+path = "src/main.rs"
+
+[dependencies]
+aire-ui.workspace = true
+aire-core.workspace = true
+aire-config.workspace = true
+eframe.workspace = true
+egui.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true
