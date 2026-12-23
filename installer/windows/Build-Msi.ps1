@@ -1,11 +1,14 @@
 param(
     [Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$ProductVersion,
     [string]$Dotnet = 'E:\projects\tools\dotnet\dotnet.exe',
-    [string]$OutputDir = "E:\projects\deytt\build\aire-$ProductVersion"
+    [string]$OutputDir = ''
 )
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+if ([string]::IsNullOrWhiteSpace($OutputDir)) {
+    $OutputDir = Join-Path $repoRoot "build\aire-$ProductVersion"
+}
 $exePath = Join-Path $repoRoot 'target\release\aire.exe'
 $licensePath = Join-Path $repoRoot 'LICENSE'
 $iconPath = Join-Path $repoRoot 'assets\icons\aire.ico'
