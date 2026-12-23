@@ -1,6 +1,6 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
-  <Package Id="DEYTT.Aire.Windows"
+  <Package Id="aire.Windows"
            ProductCode="$(var.SetupProductCode)"
            Name="aire."
            Manufacturer="deytt."
@@ -17,24 +17,26 @@
                   DowngradeErrorMessage="A newer version of aire. is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.PackageStageDir)/License.rtf" />
+    <WixVariable Id="WixUIBannerBmp" Value="$(var.PackageStageDir)/Banner.bmp" />
+    <WixVariable Id="WixUIDialogBmp" Value="$(var.PackageStageDir)/Dialog.bmp" />
+
     <StandardDirectory Id="ProgramFiles64Folder">
-      <Directory Id="DEYTTDIR" Name="DEYTT">
-        <Directory Id="INSTALLFOLDER" Name="aire">
-          <Component Id="MainExecutable" Guid="B3A7E4A1-8E6B-4E2A-9C31-2B7D9F44A101" Bitness="always64">
-            <File Id="AireExe" Source="$(var.PackageStageDir)/aire.exe" KeyPath="yes" />
-          </Component>
-          <Component Id="LicenseFile" Guid="C4B8F5B2-9F7C-4F3B-AD42-3C8EAF55B202" Bitness="always64">
-            <File Id="LicenseTxt" Source="$(var.PackageStageDir)/LICENSE" KeyPath="yes" />
-          </Component>
-          <Component Id="AppIconFile" Guid="D5C906C3-A08D-404C-BE53-4D9FB066C303" Bitness="always64">
-            <File Id="AireIco" Source="$(var.PackageStageDir)/aire.ico" KeyPath="yes" />
-          </Component>
-        </Directory>
+      <Directory Id="INSTALLFOLDER" Name="aire">
+        <Component Id="MainExecutable" Guid="B3A7E4A1-8E6B-4E2A-9C31-2B7D9F44A101" Bitness="always64">
+          <File Id="AireExe" Source="$(var.PackageStageDir)/aire.exe" KeyPath="yes" />
+        </Component>
+        <Component Id="LicenseFile" Guid="C4B8F5B2-9F7C-4F3B-AD42-3C8EAF55B202" Bitness="always64">
+          <File Id="LicenseTxt" Source="$(var.PackageStageDir)/LICENSE" KeyPath="yes" />
+        </Component>
+        <Component Id="AppIconFile" Guid="D5C906C3-A08D-404C-BE53-4D9FB066C303" Bitness="always64">
+          <File Id="AireIco" Source="$(var.PackageStageDir)/aire.ico" KeyPath="yes" />
+        </Component>
       </Directory>
     </StandardDirectory>
 
     <StandardDirectory Id="ProgramMenuFolder">
-      <Directory Id="ApplicationProgramsFolder" Name="aire.">
+      <Directory Id="ApplicationProgramsFolder" Name="aire">
         <Component Id="StartMenuShortcut" Guid="E6DA17D4-B19E-415D-CF64-5EA0C177D404" Bitness="always64">
           <Shortcut Id="AireStartMenuShortcut"
                     Name="aire."
@@ -44,7 +46,7 @@
                     Icon="AireIcon.exe" />
           <RemoveFolder Id="CleanStartMenuFolder" On="uninstall" />
           <RegistryValue Root="HKCU"
-                         Key="Software\DEYTT\aire"
+                         Key="Software\aire"
                          Name="StartMenuInstalled"
                          Type="integer"
                          Value="1"
@@ -62,7 +64,7 @@
                   WorkingDirectory="INSTALLFOLDER"
                   Icon="AireIcon.exe" />
         <RegistryValue Root="HKCU"
-                       Key="Software\DEYTT\aire"
+                       Key="Software\aire"
                        Name="DesktopInstalled"
                        Type="integer"
                        Value="1"

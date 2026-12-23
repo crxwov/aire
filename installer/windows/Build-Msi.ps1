@@ -25,6 +25,57 @@ Copy-Item -LiteralPath $exePath -Destination (Join-Path $stageDir 'aire.exe') -F
 Copy-Item -LiteralPath $licensePath -Destination (Join-Path $stageDir 'LICENSE') -Force
 Copy-Item -LiteralPath $iconPath -Destination (Join-Path $stageDir 'aire.ico') -Force
 
+# Convert LICENSE (GPL-3.0) to RTF for WiX EULA dialog
+$rawLicense = Get-Content -LiteralPath $licensePath -Raw -Encoding UTF8
+$escaped = $rawLicense.Replace('\', '\\').Replace('{', '\{').Replace('}', '\}') -replace "\r?\n", "\par`r`n"
+$rtf = "{\rtf1\ansi\ansicpg1252\deff0{\fonttbl{\f0\fswiss\fcharset0 Segoe UI;}}\fs18 $escaped}"
+Set-Content -LiteralPath (Join-Path $stageDir 'License.rtf') -Value $rtf -Encoding Ascii
+
+# Generate minimal aire. WiX branding bitmaps (Banner.bmp 493x58, Dialog.bmp 493x312)
+Add-Type -AssemblyName System.Drawing
+$pngIcon = [System.Drawing.Image]::FromFile((Join-Path $repoRoot 'assets\icons\aire.png'))
+
+$banner = New-Object System.Drawing.Bitmap(493, 58)
+$bg = [System.Drawing.Graphics]::FromImage($banner)
+$bg.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+$bg.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+$bg.Clear([System.Drawing.Color]::White)
+$linePen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(225, 225, 225), 1)
+$bg.DrawLine($linePen, 0, 57, 493, 57)
+$bg.DrawImage($pngIcon, 444, 10, 38, 38)
+$banner.Save((Join-Path $stageDir 'Banner.bmp'), [System.Drawing.Imaging.ImageFormat]::Bmp)
+$bg.Dispose()
+$banner.Dispose()
+
+$dialog = New-Object System.Drawing.Bitmap(493, 312)
+$dg = [System.Drawing.Graphics]::FromImage($dialog)
+$dg.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+$dg.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+$dg.Clear([System.Drawing.Color]::White)
+$sideBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(246, 246, 246))
+$dg.FillRectangle($sideBrush, 0, 0, 164, 312)
+$dg.DrawLine($linePen, 164, 0, 164, 312)
+$dg.DrawImage($pngIcon, 44, 88, 76, 76)
+$titleFont = New-Object System.Drawing.Font('Segoe UI', 20, [System.Drawing.FontStyle]::Bold)
+$subFont = New-Object System.Drawing.Font('Segoe UI', 9, [System.Drawing.FontStyle]::Regular)
+$fgBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(20, 20, 20))
+$mutedBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(133, 133, 133))
+$redBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 59, 48))
+$dg.DrawString('aire', $titleFont, $fgBrush, 52, 174)
+$dg.FillEllipse($redBrush, 108, 196, 7, 7)
+$dg.DrawString('by deytt.', $subFont, $mutedBrush, 56, 210)
+$dialog.Save((Join-Path $stageDir 'Dialog.bmp'), [System.Drawing.Imaging.ImageFormat]::Bmp)
+$dg.Dispose()
+$dialog.Dispose()
+$pngIcon.Dispose()
+$linePen.Dispose()
+$sideBrush.Dispose()
+$titleFont.Dispose()
+$subFont.Dispose()
+$fgBrush.Dispose()
+$mutedBrush.Dispose()
+$redBrush.Dispose()
+
 # Deterministic ProductCode derived from namespace + version
 $sha = [System.Security.Cryptography.SHA256]::Create()
 $hashBytes = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes("DEYTT.Aire.Windows:$ProductVersion"))
