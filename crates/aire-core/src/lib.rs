@@ -271,11 +271,36 @@ impl AppCore {
                 self.engine_status = EngineStatus::Live;
                 self.notify("Audio engine started");
             }
-            Err(err) => {
-                tracing::warn!(%err, "failed to start audio engine");
-                self.engine = None;
-                self.engine_status = EngineStatus::Error(err.to_string());
-                self.notify(format!("Audio error: {err}"));
+            Err(first_err) => {
+                tracing::warn!(%first_err, "failed to start saved audio devices, retrying defaults");
+                match AudioEngine::start(
+                    None,
+                    None,
+                    self.config.audio.sample_rate,
+                    self.config.audio.buffer_size,
+                    self.config.chain.clone(),
+                    self.config.audio.monitoring_enabled,
+                ) {
+                    Ok(engine) => {
+                        self.config.audio.input_device = Some(engine.input_name.clone());
+                        self.config.audio.output_device = Some(engine.output_name.clone());
+                        self.analyzer.set_sample_rate(engine.sample_rate);
+                        self.telemetry.sample_rate = engine.sample_rate;
+                        self.telemetry.buffer_size = engine.buffer_size;
+                        self.telemetry.latency_ms =
+                            Self::calc_latency_ms(engine.buffer_size, engine.sample_rate);
+                        self.engine = Some(engine);
+                        self.engine_status = EngineStatus::Live;
+                        self.mark_dirty();
+                        self.notify("Audio started on default devices");
+                    }
+                    Err(err) => {
+                        tracing::warn!(%err, "failed to start default audio engine");
+                        self.engine = None;
+                        self.engine_status = EngineStatus::Error(err.to_string());
+                        self.notify(format!("Audio error: {err}"));
+                    }
+                }
             }
         }
     }

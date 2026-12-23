@@ -10,7 +10,7 @@ use aire_dsp::{
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-pub const CONFIG_SCHEMA_VERSION: u32 = 1;
+pub const CONFIG_SCHEMA_VERSION: u32 = 2;
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -43,7 +43,7 @@ impl Default for AudioSettings {
             sample_rate: 48_000,
             buffer_size: 128,
             monitoring_enabled: true,
-            auto_start: false,
+            auto_start: true,
         }
     }
 }
@@ -61,7 +61,7 @@ impl Default for UiSettings {
         Self {
             animations_enabled: true,
             analyzer_visible: true,
-            demo_mode: true,
+            demo_mode: false,
         }
     }
 }
@@ -100,6 +100,11 @@ impl Default for AppConfig {
 impl AppConfig {
     /// Normalize out-of-range values after loading from disk.
     pub fn validate(&mut self) {
+        if self.schema_version < 2 {
+            // Migrate v1 configs from Demo preview to real Live audio on launch.
+            self.audio.auto_start = true;
+            self.ui.demo_mode = false;
+        }
         self.schema_version = CONFIG_SCHEMA_VERSION;
         self.audio.sample_rate = match self.audio.sample_rate {
             44_100 | 48_000 | 88_200 | 96_000 => self.audio.sample_rate,
@@ -359,7 +364,21 @@ mod tests {
         let encoded = toml::to_string_pretty(&cfg).unwrap();
         let decoded: AppConfig = toml::from_str(&encoded).unwrap();
         assert_eq!(decoded.schema_version, CONFIG_SCHEMA_VERSION);
+        assert!(decoded.audio.auto_start);
+        assert!(!decoded.ui.demo_mode);
         assert_eq!(decoded.active_preset, "Clean vocal");
         assert_eq!(decoded.chain.eq.bands.len(), cfg.chain.eq.bands.len());
+
+        // Legacy v1 config migrates from Demo to Live on load.
+        let mut v1 = AppConfig {
+            schema_version: 1,
+            ..AppConfig::default()
+        };
+        v1.audio.auto_start = false;
+        v1.ui.demo_mode = true;
+        v1.validate();
+        assert_eq!(v1.schema_version, CONFIG_SCHEMA_VERSION);
+        assert!(v1.audio.auto_start);
+        assert!(!v1.ui.demo_mode);
     }
 }

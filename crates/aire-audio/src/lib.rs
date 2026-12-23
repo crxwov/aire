@@ -380,6 +380,21 @@ fn build_input_stream(
             err_fn,
             None,
         ),
+        SampleFormat::I32 => device.build_input_stream(
+            *config,
+            move |data: &[i32], _| {
+                let inv = 1.0 / (channels as f32 * i32::MAX as f32);
+                for frame in data.chunks_exact(channels) {
+                    let mut sum = 0.0_f32;
+                    for &s in frame {
+                        sum += s as f32;
+                    }
+                    let _ = tx.push(sum * inv);
+                }
+            },
+            err_fn,
+            None,
+        ),
         SampleFormat::U16 => device.build_input_stream(
             *config,
             move |data: &[u16], _| {

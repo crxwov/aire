@@ -73,9 +73,12 @@ fn draw_studio_view(ui: &mut Ui, core: &mut AppCore) {
     draw_routing_bar(ui, core);
     ui.add_space(10.0);
 
-    // Reserve space for the bottom signal chain (~142 px)
+    // Reserve exact space for the bottom Signal Chain (heading + 104px cards + spacing)
     let chain_reserve = 148.0;
     let card_h = (ui.available_height() - chain_reserve).max(260.0);
+    let header_h = 34.0;
+    let params_bar_h = 48.0;
+    let graph_h = (card_h - 28.0 - header_h - params_bar_h - 18.0).max(150.0);
 
     egui::Frame::new()
         .fill(colors::SURFACE)
@@ -83,12 +86,9 @@ fn draw_studio_view(ui: &mut Ui, core: &mut AppCore) {
         .corner_radius(CornerRadius::same(RADIUS_CARD))
         .inner_margin(egui::Margin::symmetric(18, 14))
         .show(ui, |ui| {
-            ui.set_min_height(card_h - 28.0);
             draw_processor_header(ui, core);
             ui.add_space(6.0);
 
-            let params_bar_h = 48.0;
-            let graph_h = (ui.available_height() - params_bar_h - 10.0).max(160.0);
             let (body_rect, _) =
                 ui.allocate_exact_size(vec2(ui.available_width(), graph_h), Sense::hover());
 

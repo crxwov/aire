@@ -34,7 +34,7 @@ fn x_to_freq(rect: Rect, x: f32) -> f32 {
 pub fn draw_eq_canvas(ui: &mut Ui, rect: Rect, core: &mut AppCore) {
     let plot_rect = Rect::from_min_max(
         pos2(rect.left() + 34.0, rect.top() + 18.0),
-        pos2(rect.right() - 10.0, rect.bottom() - 20.0),
+        pos2(rect.right() - 26.0, rect.bottom() - 20.0),
     );
 
     let p = ui.painter().with_clip_rect(rect);
@@ -97,7 +97,7 @@ pub fn draw_eq_canvas(ui: &mut Ui, rect: Rect, core: &mut AppCore) {
         );
     }
     p.text(
-        pos2(plot_rect.right() - 2.0, plot_rect.bottom() + 10.0),
+        pos2(plot_rect.right() + 22.0, plot_rect.bottom() + 10.0),
         Align2::RIGHT_CENTER,
         "Hz",
         sans_font(9.5),
@@ -204,13 +204,10 @@ pub fn draw_eq_canvas(ui: &mut Ui, rect: Rect, core: &mut AppCore) {
         let bx = freq_to_x(plot_rect, band.freq_hz);
         let by = db_to_y(
             plot_rect,
-            if matches!(
-                band.filter_type,
-                FilterType::HighPass | FilterType::LowPass | FilterType::Notch
-            ) {
-                0.0
-            } else {
-                band.gain_db
+            match band.filter_type {
+                FilterType::HighPass | FilterType::LowPass => -3.0,
+                FilterType::Notch => 0.0,
+                _ => band.gain_db,
             },
         );
         let center = pos2(bx, by);
