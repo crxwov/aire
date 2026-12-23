@@ -10,7 +10,7 @@ use aire_dsp::{
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-pub const CONFIG_SCHEMA_VERSION: u32 = 2;
+pub const CONFIG_SCHEMA_VERSION: u32 = 3;
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -29,6 +29,8 @@ pub enum ConfigError {
 pub struct AudioSettings {
     pub input_device: Option<String>,
     pub output_device: Option<String>,
+    /// Playback device used for Voice Mirror (listening to your processed voice).
+    pub monitor_device: Option<String>,
     pub sample_rate: u32,
     pub buffer_size: u32,
     pub monitoring_enabled: bool,
@@ -40,9 +42,10 @@ impl Default for AudioSettings {
         Self {
             input_device: None,
             output_device: None,
+            monitor_device: None,
             sample_rate: 48_000,
             buffer_size: 128,
-            monitoring_enabled: true,
+            monitoring_enabled: false,
             auto_start: true,
         }
     }
@@ -104,6 +107,10 @@ impl AppConfig {
             // Migrate v1 configs from Demo preview to real Live audio on launch.
             self.audio.auto_start = true;
             self.ui.demo_mode = false;
+        }
+        if self.schema_version < 3 {
+            // Voice Mirror now routes to real headphones/speakers; default OFF until user toggles it.
+            self.audio.monitoring_enabled = false;
         }
         self.schema_version = CONFIG_SCHEMA_VERSION;
         self.audio.sample_rate = match self.audio.sample_rate {
@@ -375,10 +382,12 @@ mod tests {
             ..AppConfig::default()
         };
         v1.audio.auto_start = false;
+        v1.audio.monitoring_enabled = true;
         v1.ui.demo_mode = true;
         v1.validate();
         assert_eq!(v1.schema_version, CONFIG_SCHEMA_VERSION);
         assert!(v1.audio.auto_start);
+        assert!(!v1.audio.monitoring_enabled);
         assert!(!v1.ui.demo_mode);
     }
 }

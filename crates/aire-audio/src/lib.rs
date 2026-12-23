@@ -126,10 +126,11 @@ pub struct AudioMetricsSnapshot {
     pub active: bool,
 }
 
-/// Active real-time audio engine owning input and output CPAL streams.
+/// Active real-time audio engine owning input, primary output, and optional Voice Mirror streams.
 pub struct AudioEngine {
     _input_stream: Stream,
     _output_stream: Stream,
+    _monitor_stream: Option<Stream>,
     cmd_tx: Producer<DspCommand>,
     fft_rx: Consumer<f32>,
     telemetry: Arc<AudioTelemetryAtomics>,
@@ -137,6 +138,7 @@ pub struct AudioEngine {
     pub buffer_size: u32,
     pub input_name: String,
     pub output_name: String,
+    pub monitor_name: Option<String>,
 }
 
 impl std::fmt::Debug for AudioEngine {
@@ -151,10 +153,11 @@ impl std::fmt::Debug for AudioEngine {
 }
 
 impl AudioEngine {
-    /// Start live capture -> DSP -> output routing.
+    /// Start live capture -> DSP -> output routing (+ optional Voice Mirror headphones loop).
     pub fn start(
         input_device_name: Option<&str>,
         output_device_name: Option<&str>,
+        monitor_device_name: Option<&str>,
         preferred_sample_rate: u32,
         preferred_buffer_size: u32,
         initial_chain: SignalChainParams,
@@ -201,6 +204,7 @@ impl AudioEngine {
         let (in_tx, in_rx) = RingBuffer::<f32>::new(RING_CAPACITY);
         let (cmd_tx, cmd_rx) = RingBuffer::<DspCommand>::new(CMD_CAPACITY);
         let (fft_tx, fft_rx) = RingBuffer::<f32>::new(FFT_RING_CAPACITY);
+        let (mirror_tx, mirror_rx) = RingBuffer::<f32>::new(RING_CAPACITY);
 
         let telemetry = Arc::new(AudioTelemetryAtomics::default());
         telemetry
@@ -235,10 +239,46 @@ impl AudioEngine {
             in_rx,
             cmd_rx,
             fft_tx,
+            mirror_tx,
             chain,
             Arc::clone(&telemetry),
             in_ratio,
         )?;
+
+        // Optional Voice Mirror stream: sends processed voice to user's headphones/speakers
+        // independently of the primary output (e.g. VB-CABLE).
+        let (monitor_stream, monitor_name) =
+            match resolve_monitor_device(&host, monitor_device_name, &output_name) {
+                Some(mon_dev) => {
+                    let m_name = mon_dev.to_string();
+                    match mon_dev.default_output_config() {
+                        Ok(mon_default) => {
+                            let mon_config = StreamConfig {
+                                channels: mon_default.channels().max(1),
+                                sample_rate: mon_default.sample_rate(),
+                                buffer_size: BufferSize::Default,
+                            };
+                            let mon_ratio = use_sr as f32 / mon_default.sample_rate() as f32;
+                            match build_monitor_stream(
+                                &mon_dev,
+                                &mon_config,
+                                mon_default.sample_format(),
+                                mirror_rx,
+                                Arc::clone(&telemetry),
+                                mon_ratio,
+                            ) {
+                                Ok(s) => match s.play() {
+                                    Ok(()) => (Some(s), Some(m_name)),
+                                    Err(_) => (None, None),
+                                },
+                                Err(_) => (None, None),
+                            }
+                        }
+                        Err(_) => (None, None),
+                    }
+                }
+                None => (None, None),
+            };
 
         input_stream
             .play()
@@ -250,6 +290,7 @@ impl AudioEngine {
         Ok(Self {
             _input_stream: input_stream,
             _output_stream: output_stream,
+            _monitor_stream: monitor_stream,
             cmd_tx,
             fft_rx,
             telemetry,
@@ -257,6 +298,7 @@ impl AudioEngine {
             buffer_size,
             input_name,
             output_name,
+            monitor_name,
         })
     }
 
@@ -335,6 +377,41 @@ fn resolve_output_device(
         .ok_or(AudioError::NoOutputDevice)
 }
 
+fn resolve_monitor_device(
+    host: &cpal::Host,
+    preferred_name: Option<&str>,
+    primary_output_name: &str,
+) -> Option<cpal::Device> {
+    if let Some(target) = preferred_name
+        && let Ok(devices) = host.output_devices()
+    {
+        for dev in devices {
+            let name = dev.to_string();
+            if name == target && name != primary_output_name {
+                return Some(dev);
+            }
+        }
+    }
+    if let Some(def) = host.default_output_device()
+        && def.to_string() != primary_output_name
+    {
+        return Some(def);
+    }
+    if let Ok(devices) = host.output_devices() {
+        for dev in devices {
+            let name = dev.to_string();
+            let lower = name.to_ascii_lowercase();
+            if name != primary_output_name
+                && !lower.contains("cable input")
+                && !lower.contains("vb-audio")
+            {
+                return Some(dev);
+            }
+        }
+    }
+    None
+}
+
 fn build_input_stream(
     device: &cpal::Device,
     config: &StreamConfig,
@@ -344,7 +421,11 @@ fn build_input_stream(
 ) -> Result<Stream, AudioError> {
     let channels = config.channels.max(1) as usize;
     let err_flag = Arc::clone(&telemetry);
-    let err_fn = move |_err| {
+    let err_fn = move |err: cpal::Error| {
+        // Windows WASAPI emits non-fatal Xrun (DATA_DISCONTINUITY) on initial buffers.
+        if matches!(err.kind(), cpal::ErrorKind::Xrun) {
+            return;
+        }
         err_flag.stream_error.store(true, Ordering::Relaxed);
         err_flag.active.store(false, Ordering::Relaxed);
     };
@@ -420,6 +501,7 @@ struct OutputState {
     in_rx: Consumer<f32>,
     cmd_rx: Consumer<DspCommand>,
     fft_tx: Producer<f32>,
+    mirror_tx: Producer<f32>,
     chain: DspChain,
     telemetry: Arc<AudioTelemetryAtomics>,
     mono_buf: Box<[f32; MAX_RT_BLOCK]>,
@@ -482,6 +564,7 @@ impl OutputState {
             }
             out_sq += s * s;
             let _ = self.fft_tx.push(s);
+            let _ = self.mirror_tx.push(s);
         }
 
         let inv_n = if n > 0 { 1.0 / n as f32 } else { 0.0 };
@@ -522,13 +605,17 @@ fn build_output_stream(
     in_rx: Consumer<f32>,
     cmd_rx: Consumer<DspCommand>,
     fft_tx: Producer<f32>,
+    mirror_tx: Producer<f32>,
     chain: DspChain,
     telemetry: Arc<AudioTelemetryAtomics>,
     in_ratio: f32,
 ) -> Result<Stream, AudioError> {
     let channels = config.channels.max(1) as usize;
     let err_flag = Arc::clone(&telemetry);
-    let err_fn = move |_err| {
+    let err_fn = move |err: cpal::Error| {
+        if matches!(err.kind(), cpal::ErrorKind::Xrun) {
+            return;
+        }
         err_flag.stream_error.store(true, Ordering::Relaxed);
         err_flag.active.store(false, Ordering::Relaxed);
     };
@@ -537,6 +624,7 @@ fn build_output_stream(
         in_rx,
         cmd_rx,
         fft_tx,
+        mirror_tx,
         chain,
         telemetry,
         mono_buf: Box::new([0.0; MAX_RT_BLOCK]),
@@ -546,6 +634,7 @@ fn build_output_stream(
         sample_rate: config.sample_rate,
     };
 
+    // Primary output (e.g. VB-CABLE Input) ALWAYS carries the processed voice.
     let stream = match format {
         SampleFormat::F32 => device.build_output_stream(
             *config,
@@ -555,9 +644,8 @@ fn build_output_stream(
                 while offset < frames {
                     let chunk = (frames - offset).min(MAX_RT_BLOCK);
                     state.process_frames(chunk);
-                    let muted = !state.telemetry.monitoring.load(Ordering::Relaxed);
                     for i in 0..chunk {
-                        let s = if muted { 0.0 } else { state.mono_buf[i] };
+                        let s = state.mono_buf[i];
                         let base = (offset + i) * channels;
                         for ch in 0..channels {
                             data[base + ch] = s;
@@ -577,13 +665,29 @@ fn build_output_stream(
                 while offset < frames {
                     let chunk = (frames - offset).min(MAX_RT_BLOCK);
                     state.process_frames(chunk);
-                    let muted = !state.telemetry.monitoring.load(Ordering::Relaxed);
                     for i in 0..chunk {
-                        let s = if muted {
-                            0
-                        } else {
-                            (state.mono_buf[i].clamp(-1.0, 1.0) * i16::MAX as f32) as i16
-                        };
+                        let s = (state.mono_buf[i].clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
+                        let base = (offset + i) * channels;
+                        for ch in 0..channels {
+                            data[base + ch] = s;
+                        }
+                    }
+                    offset += chunk;
+                }
+            },
+            err_fn,
+            None,
+        ),
+        SampleFormat::I32 => device.build_output_stream(
+            *config,
+            move |data: &mut [i32], _| {
+                let frames = data.len() / channels;
+                let mut offset = 0;
+                while offset < frames {
+                    let chunk = (frames - offset).min(MAX_RT_BLOCK);
+                    state.process_frames(chunk);
+                    for i in 0..chunk {
+                        let s = (state.mono_buf[i].clamp(-1.0, 1.0) * i32::MAX as f32) as i32;
                         let base = (offset + i) * channels;
                         for ch in 0..channels {
                             data[base + ch] = s;
@@ -599,4 +703,128 @@ fn build_output_stream(
     };
 
     stream.map_err(|e| AudioError::BuildStream(e.to_string()))
+}
+
+fn build_monitor_stream(
+    device: &cpal::Device,
+    config: &StreamConfig,
+    format: SampleFormat,
+    mut rx: Consumer<f32>,
+    telemetry: Arc<AudioTelemetryAtomics>,
+    ratio: f32,
+) -> Result<Stream, AudioError> {
+    let channels = config.channels.max(1) as usize;
+    let err_fn = move |_err: cpal::Error| {
+        // Voice Mirror is optional; never kill the primary mic pipeline on monitor device issues.
+    };
+    let mut phase = 0.0_f32;
+    let mut last = 0.0_f32;
+
+    let stream = match format {
+        SampleFormat::F32 => device.build_output_stream(
+            *config,
+            move |data: &mut [f32], _| {
+                let enabled = telemetry.monitoring.load(Ordering::Relaxed);
+                for frame in data.chunks_exact_mut(channels) {
+                    let s = next_monitor_sample(&mut rx, ratio, &mut phase, &mut last, enabled);
+                    for out in frame {
+                        *out = s;
+                    }
+                }
+            },
+            err_fn,
+            None,
+        ),
+        SampleFormat::I16 => device.build_output_stream(
+            *config,
+            move |data: &mut [i16], _| {
+                let enabled = telemetry.monitoring.load(Ordering::Relaxed);
+                for frame in data.chunks_exact_mut(channels) {
+                    let s = (next_monitor_sample(&mut rx, ratio, &mut phase, &mut last, enabled)
+                        .clamp(-1.0, 1.0)
+                        * i16::MAX as f32) as i16;
+                    for out in frame {
+                        *out = s;
+                    }
+                }
+            },
+            err_fn,
+            None,
+        ),
+        SampleFormat::I32 => device.build_output_stream(
+            *config,
+            move |data: &mut [i32], _| {
+                let enabled = telemetry.monitoring.load(Ordering::Relaxed);
+                for frame in data.chunks_exact_mut(channels) {
+                    let s = (next_monitor_sample(&mut rx, ratio, &mut phase, &mut last, enabled)
+                        .clamp(-1.0, 1.0)
+                        * i32::MAX as f32) as i32;
+                    for out in frame {
+                        *out = s;
+                    }
+                }
+            },
+            err_fn,
+            None,
+        ),
+        other => return Err(AudioError::UnsupportedFormat(other)),
+    };
+
+    stream.map_err(|e| AudioError::BuildStream(e.to_string()))
+}
+
+#[inline]
+fn next_monitor_sample(
+    rx: &mut Consumer<f32>,
+    ratio: f32,
+    phase: &mut f32,
+    last: &mut f32,
+    enabled: bool,
+) -> f32 {
+    let sample = if (ratio - 1.0).abs() < 0.001 {
+        rx.pop().unwrap_or(0.0)
+    } else {
+        *phase += ratio;
+        while *phase >= 1.0 {
+            *phase -= 1.0;
+            *last = rx.pop().unwrap_or(*last);
+        }
+        *last
+    };
+    if enabled { sample } else { 0.0 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires real local audio devices"]
+    fn live_engine_survives_initial_wasapi_discontinuity() {
+        let mut engine = AudioEngine::start(
+            None,
+            None,
+            None,
+            48_000,
+            128,
+            SignalChainParams::default(),
+            false,
+        )
+        .expect("should start default audio engine");
+        std::thread::sleep(std::time::Duration::from_millis(1200));
+        let m = engine.metrics();
+        assert!(
+            m.active && !m.stream_error,
+            "engine died unexpectedly: {m:?} (in={}, out={}, mon={:?})",
+            engine.input_name,
+            engine.output_name,
+            engine.monitor_name
+        );
+        let mut buf = Vec::new();
+        engine.drain_fft_samples(&mut buf);
+        assert!(
+            !buf.is_empty(),
+            "expected live FFT samples from output callback"
+        );
+    }
 }

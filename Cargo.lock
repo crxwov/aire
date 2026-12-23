@@ -157,14 +157,14 @@ dependencies = [
 
 [[package]]
 name = "aire-analyzer"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "rustfft",
 ]
 
 [[package]]
 name = "aire-app"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "aire-config",
  "aire-core",
@@ -178,7 +178,7 @@ dependencies = [
 
 [[package]]
 name = "aire-audio"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "aire-analyzer",
  "aire-dsp",
@@ -189,7 +189,7 @@ dependencies = [
 
 [[package]]
 name = "aire-config"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "aire-dsp",
  "aire-platform",
@@ -200,7 +200,7 @@ dependencies = [
 
 [[package]]
 name = "aire-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "aire-analyzer",
  "aire-audio",
@@ -212,21 +212,21 @@ dependencies = [
 
 [[package]]
 name = "aire-dsp"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "aire-platform"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "directories",
 ]
 
 [[package]]
 name = "aire-ui"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "aire-analyzer",
  "aire-config",

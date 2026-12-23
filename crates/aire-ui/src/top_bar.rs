@@ -173,7 +173,7 @@ pub fn draw_top_bar(ui: &mut Ui, core: &mut AppCore) {
         ui.ctx().send_viewport_cmd(ViewportCommand::Close);
     }
 
-    // Monitoring button
+    // Voice Mirror (listen to yourself on headphones/speakers)
     let mon_rect = Rect::from_min_size(pos2(min_rect.left() - 48.0, cy - 15.0), vec2(38.0, 30.0));
     let mon_resp = ui.interact(mon_rect, ui.scope_id().with("monitor_btn"), Sense::click());
     let mon_on = core.config.audio.monitoring_enabled;
@@ -181,9 +181,11 @@ pub fn draw_top_bar(ui: &mut Ui, core: &mut AppCore) {
         mon_rect,
         CornerRadius::same(RADIUS_CONTROL),
         if mon_on {
-            colors::SURFACE
-        } else {
+            Color32::from_rgba_unmultiplied(0xFF, 0x3B, 0x30, 0x1F)
+        } else if mon_resp.hovered() {
             colors::HOVER
+        } else {
+            colors::SURFACE
         },
     );
     p.rect_stroke(
@@ -192,9 +194,9 @@ pub fn draw_top_bar(ui: &mut Ui, core: &mut AppCore) {
         Stroke::new(
             1.0,
             if mon_on {
-                colors::BORDER
+                colors::ACCENT
             } else {
-                colors::DISABLED
+                colors::BORDER
             },
         ),
         StrokeKind::Inside,
@@ -204,18 +206,23 @@ pub fn draw_top_bar(ui: &mut Ui, core: &mut AppCore) {
         mon_rect.center(),
         15.0,
         if mon_on {
-            colors::TEXT_PRIMARY
+            colors::ACCENT
         } else {
-            colors::DISABLED
+            colors::TEXT_PRIMARY
         },
     );
     if mon_resp.clicked() {
         core.set_monitoring(!mon_on);
+        core.notify(if !mon_on {
+            "Voice Mirror ON (headphones)"
+        } else {
+            "Voice Mirror OFF"
+        });
     }
     mon_resp.on_hover_text(if mon_on {
-        "Output monitoring: ON"
+        "Voice Mirror (listen to yourself): ON"
     } else {
-        "Output monitoring: MUTED"
+        "Voice Mirror (listen to yourself): OFF"
     });
 
     // Engine status pill (click to start/stop Live audio)

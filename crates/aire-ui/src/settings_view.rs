@@ -95,6 +95,45 @@ pub fn draw_settings_view(ui: &mut Ui, core: &mut AppCore) {
                 }
                 ui.label("Auto-start audio engine on launch");
             });
+            ui.add_space(10.0);
+
+            ui.horizontal(|ui| {
+                ui.label("Voice Mirror device (headphones):");
+                let selected_label = core
+                    .config
+                    .audio
+                    .monitor_device
+                    .clone()
+                    .unwrap_or_else(|| "System default playback".to_string());
+                let mut pick: Option<Option<String>> = None;
+                egui::ComboBox::from_id_salt("monitor_device_combo")
+                    .selected_text(selected_label)
+                    .width(260.0)
+                    .show_ui(ui, |ui| {
+                        if ui
+                            .selectable_label(
+                                core.config.audio.monitor_device.is_none(),
+                                "System default playback",
+                            )
+                            .clicked()
+                        {
+                            pick = Some(None);
+                        }
+                        for dev in &core.output_devices {
+                            if aire_platform::is_virtual_cable_device(&dev.name) {
+                                continue;
+                            }
+                            let sel = core.config.audio.monitor_device.as_deref()
+                                == Some(dev.name.as_str());
+                            if ui.selectable_label(sel, &dev.name).clicked() {
+                                pick = Some(Some(dev.name.clone()));
+                            }
+                        }
+                    });
+                if let Some(choice) = pick {
+                    core.set_monitor_device(choice);
+                }
+            });
         });
 
     ui.add_space(12.0);

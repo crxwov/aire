@@ -256,6 +256,7 @@ impl AppCore {
         match AudioEngine::start(
             self.config.audio.input_device.as_deref(),
             self.config.audio.output_device.as_deref(),
+            self.config.audio.monitor_device.as_deref(),
             self.config.audio.sample_rate,
             self.config.audio.buffer_size,
             self.config.chain.clone(),
@@ -276,6 +277,7 @@ impl AppCore {
                 match AudioEngine::start(
                     None,
                     None,
+                    self.config.audio.monitor_device.as_deref(),
                     self.config.audio.sample_rate,
                     self.config.audio.buffer_size,
                     self.config.chain.clone(),
@@ -366,6 +368,17 @@ impl AppCore {
             return;
         }
         self.config.audio.output_device = Some(name);
+        self.mark_dirty();
+        if self.engine.is_some() {
+            self.start_audio();
+        }
+    }
+
+    pub fn set_monitor_device(&mut self, name: Option<String>) {
+        if self.config.audio.monitor_device == name {
+            return;
+        }
+        self.config.audio.monitor_device = name;
         self.mark_dirty();
         if self.engine.is_some() {
             self.start_audio();
