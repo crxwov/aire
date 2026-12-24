@@ -1,0 +1,25 @@
+name: Feature request
+description: Предложить фичу или DSP-модуль для aire.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Какую задачу решает
+      placeholder: Опиши сценарий использования
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Предложение
+      placeholder: Как это должно работать или выглядеть в aire.
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Дополнительно
+      placeholder: Ссылки, референсы, ограничения
+    validations:
+      required: false

@@ -1,0 +1,36 @@
+name: Bug report
+description: Сообщить об ошибке в aire.
+labels: ["bug"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Версия aire.
+      placeholder: "0.1.4"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Система и аудиоустройства
+      description: Версия Windows, микрофон, устройство вывода (например VB-CABLE / наушники)
+      placeholder: "Windows 11 24H2, Fifine AM8 -> CABLE Input"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Как воспроизвести
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Ожидаемое / фактическое поведение и логи
+      placeholder: Коротко опиши проблему и приложи логи/скриншоты, если есть
+    validations:
+      required: false
