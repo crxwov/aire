@@ -1,0 +1,66 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.4)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  windows-msi:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "9.0.x"
+
+      - name: Resolve version
+        id: meta
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $ver = $tag.TrimStart("v")
+          if ($ver -notmatch "^\d+\.\d+\.\d+$") {
+            throw "Tag '$tag' must match vX.Y.Z"
+          }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "version=$ver" >> $env:GITHUB_OUTPUT
+
+      - name: Build release binary
+        run: cargo build --release -p aire-app
+
+      - name: Build Windows x64 MSI
+        shell: pwsh
+        run: |
+          Remove-Item -Recurse -Force "installer\windows\obj" -ErrorAction SilentlyContinue
+          .\installer\windows\Build-Msi.ps1 -ProductVersion "${{ steps.meta.outputs.version }}" -Dotnet dotnet
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $ver = "${{ steps.meta.outputs.version }}"
+          $msi = "build\aire-$ver\aire-$ver-x64.msi"
+          $sha = "build\aire-$ver\aire-$ver-x64.msi.sha256"
+          $notes = "aire./$ver — Windows x64 installer (unsigned; verify SHA-256). For stable routing in Discord/OBS/Telegram use VB-CABLE + Voice Mirror. Native AireVirtualMic.sys driver is experimental."
+
+          gh release view $tag --repo "${{ github.repository }}" 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $msi $sha --repo "${{ github.repository }}" --clobber
+          } else {
+            gh release create $tag $msi $sha --repo "${{ github.repository }}" --title "aire./$ver" --notes $notes --latest
+          }
